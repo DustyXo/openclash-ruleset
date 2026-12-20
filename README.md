@@ -109,7 +109,7 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 [General]
 CONFIG_FILE = /etc/openclash/config/my-groups.yaml
 ENABLE_CUSTOM_CLASH_RULES = 1
-ENABLE_RULE_PROXY = 1
+ENABLE_RULE_PROXY = 0
 SUB_INFO_URL = $EN_KEY
 
 [Overwrite]
@@ -123,12 +123,16 @@ ruby_map_edit "$CONFIG_FILE" "['proxy-providers']" "Sub-store" "['url']" "$EN_KE
 `force=false`：文件已存在时启动阶段不再联网下载，避免内核尚未启动、直连 GitHub
 失败时整个模块被跳过。每周规则更新仍由 cron 完成。
 
-### `ENABLE_RULE_PROXY=1` 的效果
+### 未匹配流量走 `漏网之鱼`
 
-当前 OpenClash 会在加载模块时把运行配置中的 `MATCH,漏网之鱼` 改写为
-`MATCH,DIRECT`，并追加进程直连规则及目标端口 80/443 的规则。因此**未命中显式规则的
-流量会直连，不会走“漏网之鱼”**；这是该选项“仅代理命中规则流量”的设计效果。
-如果希望未命中的流量默认走代理，请把 `ENABLE_RULE_PROXY` 改为 `0`。
+仓库的两份模块都设置 `ENABLE_RULE_PROXY = 0`。此时 OpenClash 保留
+`my-groups.yaml` 末尾的 `MATCH,漏网之鱼`，未命中显式规则的流量交给“漏网之鱼”策略组；
+在 LuCI 中把该组选为 `DIRECT` 即直连，选为某个地区组或具体节点即走对应代理。
+
+如果把 `ENABLE_RULE_PROXY` 改为 `1`，当前 OpenClash 会仅代理命中规则的流量，
+把运行配置中的 `MATCH,漏网之鱼` 改写为 `MATCH,DIRECT`，并追加进程直连规则及
+目标端口 80/443 指向“漏网之鱼”的规则。此时**未命中显式规则的流量会直连，
+不会走“漏网之鱼”**。
 
 ### 自定义添加域名
 
