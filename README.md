@@ -27,6 +27,8 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 │   ├── tiktok.domain.list           # TikTok
 │   └── bahamut.domain.list          # Bahamut
 ├── my-groups.yaml       # OpenClash 主配置文件（策略组 + 规则）
+├── my-overwrite.conf    # 基础覆写模块（不强制切换内核类型）
+├── Overwrite-smart-LGBM-custom.conf  # Smart 内核 + LightGBM 覆写模块
 └── README.md
 ```
 
@@ -44,7 +46,7 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 | **谷歌服务** | `google-all` | google + geoip:google |
 | **自定义代理** | `custom_proxy` | 手动维护 |
 
-合并前：**39 个 rule-provider** → 合并后：**17 个 rule-provider**
+合并前：**39 个上游规则集** → 合并后：**22 个 rule-provider（17 个 domain + 5 个 ipcidr）**
 
 ## 工作流程
 
@@ -60,6 +62,9 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 2. 推送后 `build-mrs.yml` 自动构建 `.mrs` 文件
 3. 路由器 OpenClash 下次更新规则时会拉取最新 `.mrs`
 
+> `build-mrs.yml` 的 domain 与 ipcidr 输出文件名必须分别为
+> `rules/${name}.mrs` 和 `rules/${name}-ip.mrs`，不能把 IP 规则写入同名 domain 文件。
+
 ## 自定义规则说明
 
 - `custom_direct.domain.list`：自定义直连域名（已合并到 `direct-all`）
@@ -70,7 +75,7 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 
 ## 策略组设计
 
-- **5 个地区节点组**：香港 / 美国 / 日本 / 新加坡 / 台湾（url-test 自动选最优）
+- **5 个地区节点组**：香港 / 美国 / 日本 / 新加坡 / 台湾（基础配置使用 url-test；Smart 配置由插件转换为 smart）
 - **自动选择**：所有节点中测速选最优
 - **全球直连**：DIRECT
 - **服务组**：即时通讯、社交媒体、GitHub、AI服务、谷歌 / 苹果 / 微软服务、国外流媒体、TikTok、游戏平台、测速工具 等
@@ -80,20 +85,50 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 
 ### OpenClash 路由器
 
-1. 将 `my-groups.yaml` 上传到路由器 `/etc/openclash/config/` 目录
-2. 在 LuCI **服务 → OpenClash → 覆写设置** 新建覆写模块，配置项写入：
+1. 将 `my-groups.yaml` 上传到路由器 `/etc/openclash/config/my-groups.yaml`。
+2. 打开 LuCI **服务 → OpenClash → 运行状态**，点击页面顶部的 **Overwrite Module**。
+   这里才是编辑模块文件的入口；「服务 → OpenClash → 覆写设置」是插件内置覆写选项页，
+   不是本仓库模块文件的编辑入口。
+3. 在 Overwrite Module 窗口点击 **添加新模块**，选择仓库中的
+   `my-overwrite.conf`（基础版）或 `Overwrite-smart-LGBM-custom.conf`
+   （Smart 内核 + LightGBM 版）导入。两个模块**只能启用一个**。
+   - 基础版不写 `CORE_TYPE`，沿用路由器现有内核和 Smart 全局设置。
+   - Smart 版设置 `CORE_TYPE = Smart`，需要路由器已安装 Smart 内核。
+4. 在模块的「匹配配置文件」中填 `all`，或填路由器**当前正在使用**的配置完整路径
+   （例如 `/etc/openclash/config/HTT.yaml`）。只填 `my-groups.yaml` 不会匹配；
+   模块里的 `CONFIG_FILE` 是加载后要切换到的目标配置，不是匹配条件。
+5. 在模块的环境变量中添加 **`EN_KEY`**，值填**完整的订阅 URL**（包含 `https://` 和全部查询参数）。
+   这是必填项：未设置时 `$EN_KEY` 会展开为空字符串，`[Overwrite]` 会把
+   `proxy-providers.Sub-store.url` 写成空值，订阅节点无法获取。
+6. 打开模块的启用开关并**重启 OpenClash**。只保存文件不会重新生成运行配置。
 
+最小可用模块内容如下；仓库里的两个正式模块也是相同的 `[General]` + `[Overwrite]` 结构，
+无需额外添加 `[YAML]` 段：
+
+```ini
+[General]
+CONFIG_FILE = /etc/openclash/config/my-groups.yaml
+ENABLE_CUSTOM_CLASH_RULES = 1
+ENABLE_RULE_PROXY = 1
+SUB_INFO_URL = $EN_KEY
+
+[Overwrite]
+ruby_map_edit "$CONFIG_FILE" "['proxy-providers']" "Sub-store" "['url']" "$EN_KEY"
 ```
-# 覆写配置
-config_file: my-groups.yaml
 
-# 订阅地址（可选，也可在插件设置中配置）
-# proxies:
-#   - name: Sub-store
-#     url: "你的订阅地址"
-```
+模块必须包含至少一个可识别的段头（`[General]` / `[Overwrite]` / `[YAML]`）；
+缺少段头的裸 `config_file: my-groups.yaml` 会被 OpenClash 判定为内容无效并跳过。
 
-3. 保存后重启 OpenClash
+首次使用时请先手动上传 `my-groups.yaml`。仓库模块中的每周下载设置为
+`force=false`：文件已存在时启动阶段不再联网下载，避免内核尚未启动、直连 GitHub
+失败时整个模块被跳过。每周规则更新仍由 cron 完成。
+
+### `ENABLE_RULE_PROXY=1` 的效果
+
+当前 OpenClash 会在加载模块时把运行配置中的 `MATCH,漏网之鱼` 改写为
+`MATCH,DIRECT`，并追加进程直连规则及目标端口 80/443 的规则。因此**未命中显式规则的
+流量会直连，不会走“漏网之鱼”**；这是该选项“仅代理命中规则流量”的设计效果。
+如果希望未命中的流量默认走代理，请把 `ENABLE_RULE_PROXY` 改为 `0`。
 
 ### 自定义添加域名
 
@@ -105,6 +140,6 @@ config_file: my-groups.yaml
 ## 与 MetaCubeX 官方规则的关系
 
 本仓库的大部分规则集内容源自 MetaCubeX 官方，优势在于：
-- **合并去重**：多个相关规则集合并为一个，OpenClash 只需加载 17 个 rule-provider（原需 39 个）
+- **合并去重**：多个相关规则集合并为一个，OpenClash 只需加载 22 个 rule-provider（17 个 domain + 5 个 ipcidr，原需 39 个）
 - **每日同步**：自动跟踪上游更新
 - **自定义混合**：可在合并规则中混入自定义域名（如 `custom_direct` 合并进 `direct-all`）

@@ -30,7 +30,7 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 │   └── bahamut.domain.list          # Bahamut
 ├── assets/icons/          # 策略组图标
 ├── my-groups.yaml         # OpenClash 主配置文件（策略组 + 规则 + 规则提供者）
-├── my-overwrite.conf      # OpenClash 覆写配置（简洁版，Meta 内核）
+├── my-overwrite.conf      # OpenClash 基础覆写配置（不强制指定内核类型）
 ├── Overwrite-smart-LGBM-custom.conf  # 覆写配置（Smart 内核 + LightGBM 机器学习模型）
 └── README.md
 ```
@@ -49,7 +49,7 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 | 谷歌服务 | `google-all` | google + geoip:google |
 | 自定义代理 | `custom_proxy` | 手动维护 |
 
-合并前 39 个 rule-provider → 合并后 17 个。
+合并前 39 个上游规则集 → 合并后 22 个 rule-provider（17 个 domain + 5 个 ipcidr）。
 
 ## 工作流程
 
@@ -83,5 +83,5 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 
 ## 覆写配置说明
 
-- `my-overwrite.conf`：基础版，OpenClash 默认 Meta 内核，rule 模式，fake-ip，启用 IPv6
+- `my-overwrite.conf`：基础版，不强制指定 `CORE_TYPE`，沿用路由器现有内核及 Smart 全局设置
 - `Overwrite-smart-LGBM-custom.conf`：进阶版，Smart 内核 + LightGBM 机器学习模型，根据历史延迟数据智能选择最优节点

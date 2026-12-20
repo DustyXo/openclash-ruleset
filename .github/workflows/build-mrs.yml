@@ -54,7 +54,7 @@ jobs:
           for f in rules/*.ip.list; do
             name=$(basename "$f" .ip.list)
             echo "Building ${name}.mrs (ipcidr)..."
-            .github/bin/mihomo convert-ruleset ipcidr text "$f" "rules/${name}.mrs"
+            .github/bin/mihomo convert-ruleset ipcidr text "$f" "rules/${name}-ip.mrs"
           done
           echo "Generated:"
           ls -la rules/*.mrs
