@@ -8,217 +8,189 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ruleset-main-write
+  cancel-in-progress: false
+
+env:
+  MIHOMO_VERSION: v1.19.36
+  MIHOMO_SHA256: 05b3d60ccfd828ce62f5b70e1e24f15b8e4cda312e4795d82775ed3ce0c0ffcf
+
 jobs:
   sync-and-merge:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Check and update Mihomo binary
-        run: |
-          set -e
-          mkdir -p .github/bin
-
-          # 获取当前使用的版本
-          CURRENT_VER=""
-          if [ -f .github/bin/mihomo ]; then
-            CURRENT_VER=$(./.github/bin/mihomo -v 2>/dev/null | head -1 | grep -oP 'v?\d+\.\d+\.\d+' || echo "")
-          fi
-          echo "Current mihomo version: ${CURRENT_VER:-none}"
-
-          # 获取 GitHub 最新 release 版本
-          LATEST_VER=$(curl -sL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | grep '"tag_name"' | head -1 | grep -oP 'v?\d+\.\d+\.\d+')
-          echo "Latest mihomo version: ${LATEST_VER}"
-
-          if [ -z "$LATEST_VER" ]; then
-            echo "Failed to fetch latest version, skipping."
-            exit 0
-          fi
-
-          if [ "$CURRENT_VER" = "$LATEST_VER" ]; then
-            echo "Mihomo is up to date, skipping download."
-            exit 0
-          fi
-
-          echo "New version available, downloading mihomo ${LATEST_VER}..."
-          DOWNLOAD_URL="https://github.com/MetaCubeX/mihomo/releases/download/${LATEST_VER}/mihomo-linux-amd64-${LATEST_VER}.gz"
-          curl -sL "$DOWNLOAD_URL" -o /tmp/mihomo.gz
-          gunzip -f /tmp/mihomo.gz
-          chmod +x /tmp/mihomo
-          mv /tmp/mihomo .github/bin/mihomo
-          echo "Mihomo updated to ${LATEST_VER}"
-          echo "NEW_MIHOMO=true" >> "$GITHUB_ENV"
+      - name: Install pinned Mihomo conversion binary
+        run: bash .github/scripts/setup-mihomo.sh "$MIHOMO_VERSION" "$MIHOMO_SHA256"
 
       - name: Download and merge rule lists
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
           META_BASE="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta"
 
-          # 辅助函数：合并 domain 文件（不含 / 的条目），确保末尾换行
-          merge_domain() {
-            local out="$1"; shift
-            {
-              for f in "$@"; do
-                if [ -f "$f" ]; then
-                  grep -v '/' "$f"
-                  tail -c1 "$f" | od -An -tx1 | grep -q '0a' || echo ""
-                fi
-              done
-            } | sort -u | grep -v '^$' > "$out"
+          fetch() {
+            local url="$1" output="$2"
+            curl --fail --location --silent --show-error \
+              --retry 5 --retry-delay 2 --retry-all-errors \
+              "$url" --output "$output"
+            test -s "$output"
           }
 
-          # 辅助函数：合并 IP 文件（含 / 的条目），确保末尾换行
+          # 合并 domain 文件（不含 / 的条目），确保末尾换行
+          merge_domain() {
+            local out="$1"; shift
+            local combined="$TMP_DIR/merge.txt"
+            : > "$combined"
+            for f in "$@"; do
+              if [[ -f "$f" ]]; then
+                grep -v '/' "$f" >> "$combined" || true
+              fi
+            done
+            sort -u "$combined" | grep -v '^[[:space:]]*$' > "$out"
+          }
+
+          # 合并 IP 文件（含 / 的条目），确保末尾换行
           merge_ip() {
             local out="$1"; shift
-            {
-              for f in "$@"; do
-                if [ -f "$f" ]; then
-                  grep '/' "$f"
-                  tail -c1 "$f" | od -An -tx1 | grep -q '0a' || echo ""
-                fi
-              done
-            } | sort -u | grep -v '^$' > "$out"
+            local combined="$TMP_DIR/merge.txt"
+            : > "$combined"
+            for f in "$@"; do
+              if [[ -f "$f" ]]; then
+                grep '/' "$f" >> "$combined" || true
+              fi
+            done
+            sort -u "$combined" | grep -v '^[[:space:]]*$' > "$out"
           }
 
           echo "=== Downloading and merging rule lists ==="
 
-          # 1. 即时通讯
-          #    domain: category-communication
-          #    ip: telegram
-          curl -sL "${META_BASE}/geo/geosite/category-communication.list" -o /tmp/im_domain.list
-          curl -sL "${META_BASE}/geo/geoip/telegram.list" -o /tmp/im_ip.list
-          merge_domain rules/instant-messaging.domain.list /tmp/im_domain.list
-          merge_ip rules/instant-messaging.ip.list /tmp/im_ip.list
-          echo "instant-messaging domain: $(wc -l < rules/instant-messaging.domain.list)  ip: $(wc -l < rules/instant-messaging.ip.list)"
+          # 1. 即时通讯：category-communication + geoip:telegram
+          fetch "${META_BASE}/geo/geosite/category-communication.list" "$TMP_DIR/im_domain.list"
+          fetch "${META_BASE}/geo/geoip/telegram.list" "$TMP_DIR/im_ip.list"
+          merge_domain rules/instant-messaging.domain.list "$TMP_DIR/im_domain.list"
+          merge_ip rules/instant-messaging.ip.list "$TMP_DIR/im_ip.list"
 
-          # 2. 社交媒体
-          #    domain: category-social-media-!cn
-          #    ip: twitter + facebook
-          curl -sL "${META_BASE}/geo/geosite/category-social-media-!cn.list" -o /tmp/sm_domain.list
-          curl -sL "${META_BASE}/geo/geoip/twitter.list" -o /tmp/sm_tw.list
-          curl -sL "${META_BASE}/geo/geoip/facebook.list" -o /tmp/sm_fb.list
-          merge_domain rules/social-media.domain.list /tmp/sm_domain.list
-          merge_ip rules/social-media.ip.list /tmp/sm_tw.list /tmp/sm_fb.list
-          echo "social-media domain: $(wc -l < rules/social-media.domain.list)  ip: $(wc -l < rules/social-media.ip.list)"
+          # 2. 社交媒体：category-social-media-!cn + geoip:twitter + geoip:facebook
+          fetch "${META_BASE}/geo/geosite/category-social-media-!cn.list" "$TMP_DIR/sm_domain.list"
+          fetch "${META_BASE}/geo/geoip/twitter.list" "$TMP_DIR/sm_tw.list"
+          fetch "${META_BASE}/geo/geoip/facebook.list" "$TMP_DIR/sm_fb.list"
+          merge_domain rules/social-media.domain.list "$TMP_DIR/sm_domain.list"
+          merge_ip rules/social-media.ip.list "$TMP_DIR/sm_tw.list" "$TMP_DIR/sm_fb.list"
 
-          # 3. AI服务（只有 domain）
-          curl -sL "${META_BASE}/geo/geosite/openai.list" -o /tmp/ai1.list
-          curl -sL "${META_BASE}/geo/geosite/google-gemini.list" -o /tmp/ai2.list
-          curl -sL "${META_BASE}/geo/geosite/category-ai-!cn.list" -o /tmp/ai3.list
-          merge_domain rules/ai-services.domain.list /tmp/ai1.list /tmp/ai2.list /tmp/ai3.list
-          echo "ai-services domain: $(wc -l < rules/ai-services.domain.list)"
-
-          # 4. 国外流媒体
-          #    domain: youtube + netflix + disney + hbo + primevideo + apple-tvplus + category-emby + category-entertainment
-          #    (spotify 独立)
-          #    ip: netflix(geoip)
-          for r in youtube netflix disney hbo primevideo apple-tvplus category-emby category-entertainment; do
-            curl -sL "${META_BASE}/geo/geosite/${r}.list" -o "/tmp/gs_${r}.list"
+          # 3. AI 服务：openai + google-gemini + category-ai-!cn
+          for item in openai google-gemini category-ai-!cn; do
+            fetch "${META_BASE}/geo/geosite/${item}.list" "$TMP_DIR/ai_${item}.list"
           done
-          curl -sL "${META_BASE}/geo/geoip/netflix.list" -o /tmp/gs_nf_ip.list
-          merge_domain rules/global-streaming.domain.list /tmp/gs_youtube.list /tmp/gs_netflix.list /tmp/gs_disney.list \
-              /tmp/gs_hbo.list /tmp/gs_primevideo.list /tmp/gs_apple-tvplus.list \
-              /tmp/gs_category-emby.list /tmp/gs_category-entertainment.list
-          merge_ip rules/global-streaming.ip.list /tmp/gs_nf_ip.list
-          echo "global-streaming domain: $(wc -l < rules/global-streaming.domain.list)  ip: $(wc -l < rules/global-streaming.ip.list)"
+          merge_domain rules/ai-services.domain.list \
+            "$TMP_DIR/ai_openai.list" "$TMP_DIR/ai_google-gemini.list" "$TMP_DIR/ai_category-ai-!cn.list"
 
-          # 5. 游戏平台（不含 bahamut，bahamut 独立）
-          #    domain: steam + category-games
-          curl -sL "${META_BASE}/geo/geosite/steam.list" -o /tmp/game1.list
-          curl -sL "${META_BASE}/geo/geosite/category-games.list" -o /tmp/game2.list
-          merge_domain rules/game-platforms.domain.list /tmp/game1.list /tmp/game2.list
-          echo "game-platforms domain: $(wc -l < rules/game-platforms.domain.list)"
+          # 4. 国外流媒体：Spotify 由独立 rule-provider 处理，不并入这里
+          for item in youtube netflix disney hbo primevideo apple-tvplus category-emby category-entertainment; do
+            fetch "${META_BASE}/geo/geosite/${item}.list" "$TMP_DIR/gs_${item}.list"
+          done
+          fetch "${META_BASE}/geo/geoip/netflix.list" "$TMP_DIR/gs_netflix_ip.list"
+          merge_domain rules/global-streaming.domain.list \
+            "$TMP_DIR/gs_youtube.list" "$TMP_DIR/gs_netflix.list" "$TMP_DIR/gs_disney.list" \
+            "$TMP_DIR/gs_hbo.list" "$TMP_DIR/gs_primevideo.list" "$TMP_DIR/gs_apple-tvplus.list" \
+            "$TMP_DIR/gs_category-emby.list" "$TMP_DIR/gs_category-entertainment.list"
+          merge_ip rules/global-streaming.ip.list "$TMP_DIR/gs_netflix_ip.list"
 
-          # 6. GitHub（含 dev，只有 domain）
-          curl -sL "${META_BASE}/geo/geosite/github.list" -o /tmp/gh.list
-          if [ -f rules/dev.domain.list ]; then
-            merge_domain rules/github-all.domain.list /tmp/gh.list rules/dev.domain.list
-          else
-            merge_domain rules/github-all.domain.list /tmp/gh.list
-          fi
-          echo "github-all domain: $(wc -l < rules/github-all.domain.list)"
+          # 5. 游戏平台：steam + category-games（Bahamut 独立）
+          fetch "${META_BASE}/geo/geosite/steam.list" "$TMP_DIR/game_steam.list"
+          fetch "${META_BASE}/geo/geosite/category-games.list" "$TMP_DIR/game_category.list"
+          merge_domain rules/game-platforms.domain.list "$TMP_DIR/game_steam.list" "$TMP_DIR/game_category.list"
 
-          # 7. 谷歌服务
-          #    domain: google(geosite)
-          #    ip: google(geoip)
-          curl -sL "${META_BASE}/geo/geosite/google.list" -o /tmp/ga_domain.list
-          curl -sL "${META_BASE}/geo/geoip/google.list" -o /tmp/ga_ip.list
-          merge_domain rules/google-all.domain.list /tmp/ga_domain.list
-          merge_ip rules/google-all.ip.list /tmp/ga_ip.list
-          echo "google-all domain: $(wc -l < rules/google-all.domain.list)  ip: $(wc -l < rules/google-all.ip.list)"
+          # 6. GitHub：github + 自定义 dev（build-mrs.sh 会合并 dev）
+          fetch "${META_BASE}/geo/geosite/github.list" "$TMP_DIR/github.list"
+          merge_domain rules/github-all.domain.list "$TMP_DIR/github.list" rules/dev.domain.list
 
-          # 8. 国内直连
-          #    domain: google-cn + category-games@cn + category-game-platforms-download + category-public-tracker + cn + private + custom_direct
-          #    ip: cn(geoip) + private(geoip)
-          curl -sL "${META_BASE}/geo/geosite/google-cn.list" -o /tmp/da_gcn.list
-          curl -sL "${META_BASE}/geo/geosite/category-games@cn.list" -o /tmp/da_gamescn.list
-          curl -sL "${META_BASE}/geo/geosite/category-game-platforms-download.list" -o /tmp/da_gpdownload.list
-          curl -sL "${META_BASE}/geo/geosite/category-public-tracker.list" -o /tmp/da_tracker.list
-          curl -sL "${META_BASE}/geo/geosite/cn.list" -o /tmp/da_cn.list
-          curl -sL "${META_BASE}/geo/geosite/private.list" -o /tmp/da_private.list
-          curl -sL "${META_BASE}/geo/geoip/cn.list" -o /tmp/da_cnip.list
-          curl -sL "${META_BASE}/geo/geoip/private.list" -o /tmp/da_privateip.list
-          merge_domain rules/direct-all.domain.list /tmp/da_gcn.list /tmp/da_gamescn.list /tmp/da_gpdownload.list \
-              /tmp/da_tracker.list /tmp/da_cn.list /tmp/da_private.list \
-              rules/custom_direct.domain.list 2>/dev/null
-          merge_ip rules/direct-all.ip.list /tmp/da_cnip.list /tmp/da_privateip.list
-          echo "direct-all domain: $(wc -l < rules/direct-all.domain.list)  ip: $(wc -l < rules/direct-all.ip.list)"
+          # 7. 谷歌服务：geosite:google + geoip:google
+          fetch "${META_BASE}/geo/geosite/google.list" "$TMP_DIR/google_domain.list"
+          fetch "${META_BASE}/geo/geoip/google.list" "$TMP_DIR/google_ip.list"
+          merge_domain rules/google-all.domain.list "$TMP_DIR/google_domain.list"
+          merge_ip rules/google-all.ip.list "$TMP_DIR/google_ip.list"
+
+          # 8. 国内直连：多个 geosite/geoip 与自定义直连域名合并
+          for item in google-cn category-games@cn category-game-platforms-download category-public-tracker cn private; do
+            fetch "${META_BASE}/geo/geosite/${item}.list" "$TMP_DIR/direct_${item}.list"
+          done
+          for item in cn private; do
+            fetch "${META_BASE}/geo/geoip/${item}.list" "$TMP_DIR/direct_ip_${item}.list"
+          done
+          merge_domain rules/direct-all.domain.list \
+            "$TMP_DIR/direct_google-cn.list" "$TMP_DIR/direct_category-games@cn.list" \
+            "$TMP_DIR/direct_category-game-platforms-download.list" \
+            "$TMP_DIR/direct_category-public-tracker.list" "$TMP_DIR/direct_cn.list" \
+            "$TMP_DIR/direct_private.list" rules/custom_direct.domain.list
+          merge_ip rules/direct-all.ip.list "$TMP_DIR/direct_ip_cn.list" "$TMP_DIR/direct_ip_private.list"
 
           # 9. 独立规则（只有 domain）
-          for r in gfw paypal apple microsoft tiktok bahamut spotify category-speedtest; do
-            curl -sL "${META_BASE}/geo/geosite/${r}.list" -o "rules/${r}.domain.list"
-            echo "${r}: $(wc -l < rules/${r}.domain.list) entries"
+          for item in gfw paypal apple microsoft tiktok bahamut spotify category-speedtest; do
+            fetch "${META_BASE}/geo/geosite/${item}.list" "$TMP_DIR/standalone_${item}.list"
+            grep -v '^[[:space:]]*$' "$TMP_DIR/standalone_${item}.list" > "rules/${item}.domain.list"
           done
 
-          # 10. 自定义规则（保留本地已有）
-          echo "custom rules preserved:"
+          # 10. 自定义规则（本步骤只读，保留仓库已有内容）
           for f in rules/custom_direct.domain.list rules/custom_proxy.domain.list rules/dev.domain.list; do
-            [ -f "$f" ] && echo "  $(wc -l < $f) entries in $f"
+            test -s "$f"
           done
+          echo "All upstream downloads and merges completed."
 
       - name: Download icons
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
           ICON_BASE="https://raw.githubusercontent.com/Giveupmoon/Clash_Rules_Yaml/main/Icon"
           mkdir -p assets/icons
 
-          echo "=== Downloading icons ==="
+          fetch() {
+            local url="$1" output="$2"
+            curl --fail --location --silent --show-error \
+              --retry 5 --retry-delay 2 --retry-all-errors \
+              "$url" --output "$output"
+            test -s "$output"
+          }
 
-          # HOMOMIX/Color/Large 下的大图
-          for f in Hong_Kong USA Japan Singapore Taiwan_Province Flight Network DIRECT Telegram Twitter GitHub AI_bot Google Apple_black Microsoft TikTok Bahamut_i PayPal Game SpeedTest Spotify; do
-            url="${ICON_BASE}/HOMOMIX/Color/Large/${f}.png"
-            echo "  → ${f}.png"
-            curl -sL "$url" -o "assets/icons/${f}.png"
+          for name in Hong_Kong USA Japan Singapore Taiwan_Province Flight Network DIRECT Telegram Twitter GitHub AI_bot Google Apple_black Microsoft TikTok Bahamut_i PayPal Game SpeedTest Spotify; do
+            fetch "${ICON_BASE}/HOMOMIX/Color/Large/${name}.png" "assets/icons/${name}.png"
+          done
+          for name in 11111 match; do
+            fetch "${ICON_BASE}/${name}.png" "assets/icons/${name}.png"
           done
 
-          # 根目录下的特殊图
-          curl -sL "${ICON_BASE}/11111.png" -o "assets/icons/11111.png"
-          curl -sL "${ICON_BASE}/match.png" -o "assets/icons/match.png"
+          python3 - <<'PY'
+          from pathlib import Path
+          icons = sorted(Path("assets/icons").glob("*.png"))
+          assert len(icons) >= 22, f"expected at least 22 icons, got {len(icons)}"
+          for icon in icons:
+              data = icon.read_bytes()
+              assert data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) > 100, f"invalid PNG: {icon}"
+          print(f"Validated {len(icons)} PNG icons.")
+          PY
 
-          echo "Done: $(ls assets/icons/*.png | wc -l) icons downloaded"
+      - name: Build MRS artifacts
+        run: bash .github/scripts/build-mrs.sh
 
-      - name: Convert to MRS
-        run: |
-          chmod +x .github/bin/mihomo
-          # 构建 domain 类型的 mrs
-          for f in rules/*.domain.list; do
-            name=$(basename "$f" .domain.list)
-            echo "Building ${name}.mrs (domain)..."
-            .github/bin/mihomo convert-ruleset domain text "$f" "rules/${name}.mrs"
-          done
-          # 构建 IP 类型的 mrs
-          for f in rules/*.ip.list; do
-            name=$(basename "$f" .ip.list)
-            echo "Building ${name}-ip.mrs (ipcidr)..."
-            .github/bin/mihomo convert-ruleset ipcidr text "$f" "rules/${name}-ip.mrs"
-          done
+      - name: Validate generated lists and artifacts
+        run: python3 .github/scripts/validate-lists.py
 
       - name: Commit changes
+        shell: bash
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add rules/ assets/icons/
-          git diff --cached --quiet && echo "No changes to commit" || {
+          git add -A rules assets/icons
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
             git commit -m "Auto-sync and merge rules from MetaCubeX [skip ci]"
             git push
-          }
+          fi

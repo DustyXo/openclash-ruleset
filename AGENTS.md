@@ -8,30 +8,16 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 
 ```
 ├── .github/workflows/
-│   ├── sync-rules.yml        # 每天 UTC 4:00 拉取 MetaCubeX 合并规则 + 构建 .mrs
-│   └── build-mrs.yml         # 手动更新 .domain.list 时自动构建 .mrs
-├── rules/
-│   ├── custom_direct.domain.list   # [自定义] 直连域名列表（已合并到 direct-all）
-│   ├── custom_proxy.domain.list    # [自定义] 代理域名列表（独立，未合并）
-│   ├── dev.domain.list             # [自定义] 开发相关域名列表（已合并到 github-all）
-│   ├── direct-all.domain.list      # [合并] 国内直连 → 全球直连
-│   ├── instant-messaging.domain.list   # [合并] 即时通讯
-│   ├── social-media.domain.list        # [合并] 社交媒体
-│   ├── ai-services.domain.list         # [合并] AI服务
-│   ├── global-streaming.domain.list    # [合并] 国外流媒体
-│   ├── game-platforms.domain.list      # [合并] 游戏平台
-│   ├── github-all.domain.list          # [合并] GitHub + dev
-│   ├── google-all.domain.list          # [合并] 谷歌服务
-│   ├── gfw.domain.list              # GFW 列表
-│   ├── paypal.domain.list           # PayPal
-│   ├── apple.domain.list            # 苹果服务
-│   ├── microsoft.domain.list        # 微软服务
-│   ├── tiktok.domain.list           # TikTok
-│   └── bahamut.domain.list          # Bahamut
-├── assets/icons/          # 策略组图标
-├── my-groups.yaml         # OpenClash 主配置文件（策略组 + 规则 + 规则提供者）
-├── my-overwrite.conf      # OpenClash 基础覆写配置（不强制指定内核类型）
-├── Overwrite-smart-LGBM-custom.conf  # 覆写配置（Smart 内核 + LightGBM 机器学习模型）
+│   ├── sync-rules.yml        # 每天 UTC 4:00 同步上游并构建、校验、提交
+│   └── build-mrs.yml         # 修改规则列表后重建 .mrs
+├── .github/scripts/
+│   ├── setup-mihomo.sh       # 按固定版本和 SHA-256 安装转换工具，不提交二进制
+│   ├── build-mrs.sh          # 合并自定义规则并转换全部列表
+│   └── validate-lists.py     # 校验条目下限、域名/CIDR、MRS 魔数、PNG
+├── rules/                    # 自定义输入、合并后的 .list、生成的 .mrs
+├── assets/icons/             # 策略组图标
+├── my-groups.yaml            # 主配置（策略组 + 规则 + rule-providers）
+├── my-overwrite.conf         # 仅包含 LuCI 无法配置的加载、下载、凭据注入
 └── README.md
 ```
 
@@ -43,7 +29,8 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 | 即时通讯 | `instant-messaging` | category-communication + geoip:telegram |
 | 社交媒体 | `social-media` | category-social-media-!cn + geoip:twitter + geoip:facebook |
 | AI服务 | `ai-services` | openai + google-gemini + category-ai-!cn |
-| 国外流媒体 | `global-streaming` | youtube + netflix + disney + hbo + primevideo + apple-tvplus + spotify + category-emby + category-entertainment + geoip:netflix |
+| 国外流媒体 | `global-streaming` | youtube + netflix + disney + hbo + primevideo + apple-tvplus + category-emby + category-entertainment + geoip:netflix |
+| Spotify | `spotify` | spotify（独立规则集与策略组） |
 | 游戏平台 | `game-platforms` | steam + category-games |
 | GitHub | `github-all` | github + dev |
 | 谷歌服务 | `google-all` | google + geoip:google |
@@ -51,37 +38,28 @@ OpenClash 自定义规则集仓库，自动从 [MetaCubeX/meta-rules-dat](https:
 
 合并前 39 个上游规则集 → 合并后 22 个 rule-provider（17 个 domain + 5 个 ipcidr）。
 
+## 域名语法（修改规则时必读）
+
+Mihomo `behavior: domain`：
+
+- `example.com`：仅精确匹配该主机；
+- `+.example.com`：匹配主域及所有子域，**自定义域名族默认用这种写法**；
+- `.example.com`：仅匹配子域，不含主域。
+
+`rules/custom_direct.domain.list`、`rules/dev.domain.list`、`rules/custom_proxy.domain.list` 是手工输入；`direct-all.*`、`github-all.*`、`*.mrs` 为生成物，不要直接编辑。修改输入列表并推送后由 `build-mrs.yml` 重建。
+
 ## 工作流程
 
-### 自动同步（每日）
-`sync-rules.yml` 每天 UTC 4:00 自动：
-1. 从 MetaCubeX 下载对应 `.list` 文件
-2. 按策略组合并、去重
-3. 用 mihomo 内核构建 `.mrs` 文件
-4. 提交推送至仓库
+- `sync-rules.yml` 每天 UTC 4:00 下载上游，curl 失败即停止并重试；所有 `.list` 做保守条目下限与格式校验；`.mrs` 校验 Zstd 魔数。
+- Mihomo 转换工具固定为 `v1.19.36`，两个 workflow 都校验 SHA-256；不要恢复提交的 `.github/bin/mihomo`。
+- 两个 workflow 共用 `concurrency: ruleset-main-write`，避免自动构建互相覆盖。
 
-### 手动更新
-1. 编辑 `rules/*.domain.list` 文件
-2. 推送后 `build-mrs.yml` 自动构建 `.mrs`
-3. 路由器 OpenClash 下次更新规则时会拉取最新 `.mrs`
+## 覆写与 LuCI 的边界
 
-## 自定义规则说明
-
-- `custom_direct.domain.list`：自定义直连域名（已合并到 `direct-all`）
-- `custom_proxy.domain.list`：自定义代理域名（独立 rule-provider，未合并）
-- `dev.domain.list`：开发者常用域名（已合并到 `github-all`）
-
-编辑后推送即可，GitHub Actions 自动构建 `.mrs`。
-
-## 策略组设计
-
-- **5 个地区节点组**：香港 / 美国 / 日本 / 新加坡 / 台湾（url-test 自动选最优）
-- **自动选择**：所有节点中测速选最优
-- **全球直连**：DIRECT
-- **服务组**：即时通讯、社交媒体、GitHub、AI服务、谷歌/苹果/微软、国外流媒体、TikTok、游戏平台、测速工具等
-- **手动选择** + **漏网之鱼**：Select 类型，可手动切换节点
-
-## 覆写配置说明
-
-- `my-overwrite.conf`：基础版，不强制指定 `CORE_TYPE`，沿用路由器现有内核及 Smart 全局设置
-- `Overwrite-smart-LGBM-custom.conf`：进阶版，Smart 内核 + LightGBM 机器学习模型，根据历史延迟数据智能选择最优节点
+- `my-overwrite.conf` 只允许保留 `CONFIG_FILE`、`SUB_INFO_URL`、`DOWNLOAD_FILE`、`RESTART` 等 LuCI 表单无法表达的项目，以及 `EN_KEY` 注入。
+- **不得在覆写模块的 `[General]` 中加入可在 LuCI 配置的项**：内核类型、Smart/LightGBM、DNS、IPv6、嗅探、规则代理开关、认证、端口、模式等。它们会覆盖网页设置。
+- Smart/LightGBM 由用户在 LuCI 配置；旧的 `Overwrite-smart-LGBM-custom.conf` 已删除。
+- `ENABLE_RULE_PROXY` 由 LuCI「规则设置 → 仅代理命中规则流量」控制；要保留 `MATCH,漏网之鱼` 须在网页关闭它，不写入模块。
+- 大内存设备/标准加载等是用户环境选择；模板保持 `profile.store-fake-ip` 等由 OpenClash 自身生成。
+- 代理集合 `override` 不设置 `skip-cert-verify`，保留订阅逐节点策略；`udp: true` 可保留。
+- 健康检查间隔统一 300 秒，避免 45 节点每 10 秒测速造成无谓负载。

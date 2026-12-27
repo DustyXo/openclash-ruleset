@@ -11,9 +11,8 @@ proxy-providers:
     health-check:
       enable: true
       url: "https://g.cn/generate_204"
-      interval: 10
+      interval: 300
     override:
-      skip-cert-verify: true
       udp: true
     path: ./proxy_provider/provider.yaml
     filter: >-
@@ -43,6 +42,7 @@ proxy-groups:
   # --- 地区节点组（url-test 自动选最优） ---
   - name: 香港Vless
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(港|🇭🇰|HK|Hong|HKG)).*$
@@ -52,6 +52,7 @@ proxy-groups:
 
   - name: 美国节点
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(美|🇺🇸|US|USA|SJC|JFK|LAX|ORD|ATL|DFW|SFO|MIA|SEA|IAD)).*$
@@ -60,6 +61,7 @@ proxy-groups:
 
   - name: 日本Vless
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(日|🇯🇵|JP|Japan|NRT|HND|KIX|CTS|FUK)).*$
@@ -69,6 +71,7 @@ proxy-groups:
 
   - name: 新加坡Vless
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(坡|🇸🇬|SG|Sing|SIN|XSP)).*$
@@ -78,6 +81,7 @@ proxy-groups:
 
   - name: 台湾节点
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(台|TW|tai|TPE|TSA|KHH)).*$
@@ -87,6 +91,7 @@ proxy-groups:
   # --- 自动选择（所有节点测速选最优） ---
   - name: 自动选择
     type: url-test
+    interval: 300
     include-all: true
     url: https://cp.cloudflare.com/generate_204
     icon: "https://fastly.jsdelivr.net/gh/DustyXo/openclash-ruleset@main/assets/icons/Flight.png"
@@ -94,6 +99,7 @@ proxy-groups:
   # --- 香新日Hy2 节点组 ---
   - name: 香新日Hy2
     type: url-test
+    interval: 300
     include-all: true
     filter: >-
       ^(?=.*(?i)(港|🇭🇰|HK|Hong|HKG|日|🇯🇵|JP|Japan|NRT|HND|KIX|CTS|FUK|坡|🇸🇬|SG|Sing|SIN|XSP)).*$

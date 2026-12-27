@@ -3,3 +3,6 @@
 
 # Claude Code 配置（本地专用，不推送）
 .claude/
+
+# CI 临时下载的 Mihomo 转换工具（由 workflow 按固定版本校验后安装）
+.github/bin/
